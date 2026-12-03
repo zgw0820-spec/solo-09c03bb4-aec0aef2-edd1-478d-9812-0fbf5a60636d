@@ -1,10 +1,10 @@
-验证开始 2026-12-03 04:38:54
+验证开始 2026-12-03 09:12:44
 Python 3.11.2 | NumPy 2.4.6 | root=/workspace
 
 ==============================================================================
 1. 批量结果 vs 各自单跑（进程内，两套不同秩 LoRA）
 ==============================================================================
-  批处理耗时 3.136 ms，batch=b687eede641e43fa
+  批处理耗时 2.859 ms，batch=3dadab9af9494ae0
   [PASS] 本批底模前向恰好 1 次 — base_forward_count=1
   [PASS] 返回行数与输入一致
   [PASS] 行序严格按原序（seq=1..N）
@@ -57,12 +57,12 @@ Python 3.11.2 | NumPy 2.4.6 | root=/workspace
 ==============================================================================
   [PASS] 5 行全部得到终态（无异常抛出）
   [PASS] GOOD-LINE 两行成功
-  [PASS] MISS-LINE -> ADAPTER_NOT_FOUND — 产线 'MISS-LINE' 的 LoRA 权重文件读不到：/tmp/lora-verify-jxde31wo/does_not_exist.npz 不存在
-  [PASS] CORRUPT-LINE -> ADAPTER_UNREADABLE — 产线 'CORRUPT-LINE' 的权重文件无法读取/不是合法 NumPy 权重（corrupt.npz）：This file contains pickled (object) data. If you trust the file you can load it unsafely using the `allow_pickle=` keyword argument or `pickle.load()`.
+  [PASS] MISS-LINE -> ADAPTER_NOT_FOUND — 产线 'MISS-LINE' 的 LoRA 权重文件读不到：/tmp/lora-verify-6i0l86_5/does_not_exist.npz 不存在
+  [PASS] CORRUPT-LINE -> ADAPTER_UNREADABLE — 产线 'CORRUPT-LINE' 的权重文件无法读取/不是合法 NumPy 权重（corrupt.npz）：不是合法的 ZIP/NPZ 归档（corrupt.npz）：File is not a zip file
   [PASS] SHAPE-LINE -> ADAPTER_SHAPE — 产线 'SHAPE-LINE' 的 LoRA 形状校验失败（shapebad.npz）：A.shape[0]=2 与 B.shape[1]=3 秩不一致
   [PASS] 临时好权重行#1 分数与单跑一致 — Δ=1.78e-15
   [PASS] 临时好权重行#5 分数与单跑一致 — Δ=1.78e-15
-  [PASS] 管理器始终单槽（lora_resident_slots=1） — {'lora_resident_slots': 1, 'resident_line': 'GOOD-LINE', 'resident_rank': 3, 'resident_file': 'good_r3.npz', 'resident_array_bytes': 480}
+  [PASS] 管理器始终单槽（lora_resident_slots=1） — {'lora_resident_slots': 1, 'resident_line': 'GOOD-LINE', 'resident_rank': 3, 'resident_file': 'good_r3.npz', 'resident_array_bytes': 480, 'resident_A_bytes': 384, 'resident_B_bytes': 96, 'slot_weight_bytes': 480, 'swap': None, 'unpack_chunk_bytes': 65536, 'max_complete_weight_sets': 1, 'last_load_report': {'line': 'GOOD-LINE', 'file': 'good_r3.npz', 'rank': 3, 'stream_chunk_bytes': 65536, 'stream_chunk_elements': 8192, 'chunks_a': 1, 'chunks_b': 1, 'canonical_ab_bytes': 480, 'streamed_payload_bytes': 480}}
   [PASS] 失败加载后驻留仍为最后成功的 GOOD-LINE（坏权重未污染驻留） — resident=GOOD-LINE
 
 ==============================================================================
@@ -81,12 +81,12 @@ Python 3.11.2 | NumPy 2.4.6 | root=/workspace
   8 并发批次墙钟 0.07s；各批适配器加载次数 [2, 0, 0, 0, 0, 0, 0, 0]；采样到驻留产线 ['ASSY-B2', 'SMT-A1']
   说明：单槽 + 锁导致跨批换线时会重新加载（加载次数随交错上升），这正是“内存最多一套 LoRA”的预期代价。
 
-uvicorn 子进程已就绪 (pid=458, port=8765)
+uvicorn 子进程已就绪 (pid=776, port=8765)
 
 ==============================================================================
 5. HTTP 端到端（真实 uvicorn 子进程 127.0.0.1:8765）
 ==============================================================================
-  [PASS] GET / 返回 200 页面 — status=200 len=21560
+  [PASS] GET / 返回 200 页面 — status=200 len=23365
   [PASS] GET /api/health ok — {'status': 'ok', 'version': '1.0.0', 'service_loaded': True, 'feature_dim': 16}
   [PASS] GET /api/state 200 且含计数/驻留/注册表 — status=200 registry=3
   [PASS] 注册表中坏权重文件确实存在（内容是坏形状，而非缺文件） — lora_pack_c3_bad.npz 1608B
@@ -97,13 +97,13 @@ uvicorn 子进程已就绪 (pid=458, port=8765)
   [PASS] HTTP 随机混合批 200 且 12 行全成功 — status=200 failed=0
   [PASS] HTTP 批量分数与磁盘单跑 gold 一致（logits max Δ<1e-9） — max Δ=3.55e-15
   [PASS] POST /api/predict(JSON) 200 且逐行隔离 — status=200 codes=[None, 'ADAPTER_SHAPE', 'PARSE_DIM_MISMATCH']
-  [PASS] 4 个并发 HTTP 批次全部 200、全部行成功、每批 base_forward=1 — statuses=[200, 200, 200, 200] wall=0.02s
+  [PASS] 4 个并发 HTTP 批次全部 200、全部行成功、每批 base_forward=1 — statuses=[200, 200, 200, 200] wall=0.01s
   [PASS] 并发批次返回分数仍与各自单跑一致 — max Δ=3.55e-15
   [PASS] 服务累计底模前向在并发后恰好 +4（两批同时提交也各只前向一次） — before=3 after=7 delta=4
   [PASS] 服务累计批次数 +4 — delta=4
-  [PASS] 并发结束后单槽驻留状态可读取且槽位=1 — {'lora_resident_slots': 1, 'resident_line': 'ASSY-B2', 'resident_rank': 8, 'resident_file': 'lora_assy_b2_r8.npz', 'resident_array_bytes': 1280}
-  各并发批本批适配器加载次数：[2, 0, 1, 0]
-  并发窗口墙钟 0.02s；服务累计计数：{"batches_total": 7, "base_forwards_total": 7, "adapter_loads_total": 8, "adapter_load_failures_total": 3, "adapter_resident_hits_total": 5, "rows_total": 47, "rows_ok_total": 42, "rows_failed_total": 5}
+  [PASS] 并发结束后单槽驻留状态可读取且槽位=1 — {'lora_resident_slots': 1, 'resident_line': 'ASSY-B2', 'resident_rank': 8, 'resident_file': 'lora_assy_b2_r8.npz', 'resident_array_bytes': 1280, 'resident_A_bytes': 1024, 'resident_B_bytes': 256, 'slot_weight_bytes': 1280, 'swap': None, 'unpack_chunk_bytes': 65536, 'max_complete_weight_sets': 1, 'last_load_report': {'line': 'ASSY-B2', 'file': 'lora_assy_b2_r8.npz', 'rank': 8, 'stream_chunk_bytes': 65536, 'stream_chunk_elements': 8192, 'chunks_a': 1, 'chunks_b': 1, 'canonical_ab_bytes': 1280, 'streamed_payload_bytes': 1280}}
+  各并发批本批适配器加载次数：[2, 1, 0, 0]
+  并发窗口墙钟 0.01s；服务累计计数：{"batches_total": 7, "base_forwards_total": 7, "adapter_loads_total": 8, "adapter_load_failures_total": 3, "adapter_resident_hits_total": 5, "adapter_swaps_total": 7, "rows_total": 47, "rows_ok_total": 42, "rows_failed_total": 5}
 
 ==============================================================================
 核对汇总

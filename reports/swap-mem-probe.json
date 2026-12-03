@@ -1,0 +1,71 @@
+{
+  "rank": 20000,
+  "chunk_bytes": 65536,
+  "old_line": "OLD-LINE",
+  "old_bytes": 320,
+  "big_bytes": 3200000,
+  "expected_big_bytes": 3200000,
+  "rss_before_kb": 40760,
+  "rss_peak_kb": 44616,
+  "rss_after_kb": 45368,
+  "max_slot_bytes_sampled": 3200000,
+  "max_gc_adapter_bytes_sampled": 3200000,
+  "max_gc_adapter_count_sampled": 1,
+  "saw_detached_zero_window": true,
+  "phases": [
+    [
+      "swap_begin",
+      "probe",
+      "OLD-LINE",
+      "BIG-LINE",
+      null,
+      null
+    ],
+    [
+      "slot_detached",
+      null,
+      "OLD-LINE",
+      "BIG-LINE",
+      null,
+      null
+    ],
+    [
+      "swap_committed",
+      null,
+      "OLD-LINE",
+      "BIG-LINE",
+      null,
+      null
+    ]
+  ],
+  "old_weakref_dead_after_switch": true,
+  "row_ok": true,
+  "gold_max_abs_diff": 0.0,
+  "wall_ms": 105.82,
+  "final_resident": "BIG-LINE",
+  "snapshot": {
+    "lora_resident_slots": 1,
+    "resident_line": "BIG-LINE",
+    "resident_rank": 20000,
+    "resident_file": "big_r20000.npz",
+    "resident_array_bytes": 3200000,
+    "resident_A_bytes": 2560000,
+    "resident_B_bytes": 640000,
+    "slot_weight_bytes": 3200000,
+    "swap": null,
+    "unpack_chunk_bytes": 65536,
+    "max_complete_weight_sets": 1,
+    "last_load_report": {
+      "line": "BIG-LINE",
+      "file": "big_r20000.npz",
+      "rank": 20000,
+      "stream_chunk_bytes": 65536,
+      "stream_chunk_elements": 8192,
+      "chunks_a": 40,
+      "chunks_b": 10,
+      "canonical_ab_bytes": 3200000,
+      "streamed_payload_bytes": 3200000
+    }
+  },
+  "sample_count": 20
+}

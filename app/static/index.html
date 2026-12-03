@@ -39,6 +39,11 @@
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #9aa4b5; }
   .dot.live { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.18); }
   .dot.empty { background: #cbd2de; }
+  .dot.swapping { background: #f59e0b; animation: dot-pulse 1s ease-in-out infinite; }
+  @keyframes dot-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(245,158,11,.55); }
+    50% { box-shadow: 0 0 0 6px rgba(245,158,11,0); }
+  }
 
   .grid { display: grid; grid-template-columns: minmax(380px, 460px) 1fr; gap: 16px; align-items: start; }
   .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
@@ -76,6 +81,7 @@
   .pill.loaded { color: var(--brand-dark); background: #eef3ff; border-color: #d5e0fb; }
   .pill.hit { color: var(--hit); background: var(--hit-bg); border-color: #bfe6ef; }
   .pill.failed { color: var(--bad); background: var(--bad-bg); border-color: #f3c6c6; }
+  .pill.swap { color: var(--warn); background: var(--warn-bg); border-color: #f3d9b0; }
   .pill.info { color: #475569; background: #f1f4f9; border-color: var(--line); }
 
   .table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
@@ -156,11 +162,11 @@
       <div class="extra">命中驻留未读盘：<span id="c-hit-total">0</span> 次</div>
     </div>
     <div class="card">
-      <div class="k">当前驻留 LoRA（单槽）</div>
+      <div class="k">当前驻留 LoRA（单槽 · 校验后原子换入）</div>
       <div class="v" style="font-size:19px; padding-top:8px;" id="c-resident">
         <span class="dot empty" id="c-resident-dot"></span> <span id="c-resident-text">空闲</span>
       </div>
-      <div class="extra" id="c-resident-extra">同一时刻内存至多保留一套适配器</div>
+      <div class="extra" id="c-resident-extra">同一时刻内存至多保留一套完整 A/B；解包块固定 64 KiB</div>
     </div>
   </section>
 
@@ -215,8 +221,11 @@
 </div>
 
 <footer>
-  FastAPI + NumPy ｜ 底模固定线性分类头每批一次前向 ｜ AdapterManager 单槽锁保护，并发批次不共存两套 LoRA ｜
-  权重缺失/损坏/形状不符仅使依赖该适配器的行失败 ｜ 接口：<code>POST /api/predict/text</code>、<code>POST /api/predict</code>、<code>GET /api/state</code>
+  FastAPI + NumPy ｜ 底模固定线性分类头每批一次前向 ｜ AdapterManager 单槽 + 全局锁，
+  换入走「流式校验 → 腾空旧槽 → 固定块解包 → 原子提交」，并发批次不共存两套完整 A/B，
+  解包/暂存缓冲固定 64 KiB 不随秩增长 ｜ 权重缺失/损坏/形状不符仅使依赖该适配器的行失败，
+  换入失败旧槽原权重继续命中 ｜ 接口：<code>POST /api/predict/text</code>、<code>POST /api/predict</code>、
+  <code>GET /api/state</code>、<code>GET /api/swap-status</code>
 </footer>
 
 <script>
@@ -241,23 +250,44 @@ function showBanner(msg) {
 }
 function clearBanner() { bannerEl.className = "banner"; bannerEl.textContent = ""; }
 
+function phaseLabel(p) {
+  return ({ probe: "流式校验归档/形状", materialize: "固定块解包 A/B", commit: "原子提交槽位" })[p] || (p || "换入中");
+}
+
+function renderResident(r) {
+  // 同时兼容 /api/state 的 resident 快照与 /api/swap-status 的无锁遥测
+  const sw = r && r.swap ? r.swap : null;
+  const chunkKiB = ((r && r.unpack_chunk_bytes) || 65536) / 1024;
+  if (sw && sw.to_line) {
+    $("c-resident-dot").className = "dot swapping";
+    const arrow = sw.from_line ? (sw.from_line + " → ") : "";
+    $("c-resident-text").textContent = arrow + sw.to_line + " 换入中";
+    const slotKiB = ((r.slot_weight_bytes != null ? r.slot_weight_bytes
+      : (r.resident_array_bytes || 0)) / 1024).toFixed(1);
+    $("c-resident-extra").textContent =
+      phaseLabel(sw.phase) + " ｜ 槽位 A/B " + slotKiB + " KiB ｜ 解包块固定 " + chunkKiB + " KiB（不随秩增长）";
+    return;
+  }
+  if (r && r.resident_line) {
+    $("c-resident-dot").className = "dot live";
+    $("c-resident-text").textContent = r.resident_line + " · r=" + r.resident_rank;
+    $("c-resident-extra").textContent = r.resident_file + " ｜ 数组约 " +
+      ((r.resident_array_bytes || 0) / 1024).toFixed(1) + " KiB ｜ 槽位 1/1 ｜ 解包块 " +
+      chunkKiB + " KiB 固定";
+  } else {
+    $("c-resident-dot").className = "dot empty";
+    $("c-resident-text").textContent = "空闲（未加载）";
+    $("c-resident-extra").textContent = "同一时刻内存至多保留一套 A/B 权重；换入先校验再腾空提交";
+  }
+}
+
 function renderState(s) {
   const c = s.counters || {};
   $("c-base-total").textContent = c.base_forwards_total ?? "–";
   $("c-load-total").textContent = c.adapter_loads_total ?? "–";
   $("c-load-fail").textContent = c.adapter_load_failures_total ?? "–";
   $("c-hit-total").textContent = c.adapter_resident_hits_total ?? 0;
-  const r = s.resident || {};
-  if (r.resident_line) {
-    $("c-resident-dot").className = "dot live";
-    $("c-resident-text").textContent = r.resident_line + " · r=" + r.resident_rank;
-    $("c-resident-extra").textContent = r.resident_file + " ｜ 数组约 " +
-      ((r.resident_array_bytes || 0) / 1024).toFixed(1) + " KiB ｜ 槽位 1/1";
-  } else {
-    $("c-resident-dot").className = "dot empty";
-    $("c-resident-text").textContent = "空闲（未加载）";
-    $("c-resident-extra").textContent = "同一时刻内存至多保留一套适配器";
-  }
+  renderResident(s.resident || {});
   const tb = $("reg-table").querySelector("tbody");
   tb.textContent = "";
   (s.registry || []).forEach((r) => {
@@ -292,7 +322,11 @@ function renderEvents(data) {
   wrap.style.display = "flex"; wrap.style.flexWrap = "wrap"; wrap.style.gap = "6px";
   (data.adapter_events || []).forEach((e) => {
     let cls = "info", txt;
-    if (e.state === "loaded") { cls = "loaded"; txt = e.line + " 加载 r=" + e.rank; }
+    if (e.state === "loaded") {
+      cls = e.swap_from ? "swap" : "loaded";
+      const arrow = e.swap_from ? (e.swap_from + " → ") : "";
+      txt = arrow + e.line + " 换入 r=" + e.rank;
+    }
     else if (e.state === "resident_hit") { cls = "hit"; txt = e.line + " 驻留命中 r=" + e.rank; }
     else { cls = "failed"; txt = e.line + " 加载失败：" + (e.error_code || "ERROR"); }
     wrap.appendChild(el("span", "pill " + cls, txt));
@@ -418,12 +452,21 @@ function renderResult(data) {
   refreshState();
 }
 
+async function refreshSwapLive() {
+  try {
+    const resp = await fetch("/api/swap-status", { cache: "no-store" });
+    if (resp.ok) renderResident(await resp.json());
+  } catch (_) { /* 换入遥测静默失败，不影响结果展示 */ }
+}
+
 async function submitBatch() {
   clearBanner();
   const text = inputEl.value;
   if (!text.trim()) { showBanner("请先粘贴多行输入，或点击「填入混合示例」。"); return; }
   const btn = $("btn-submit");
   btn.disabled = true; btn.textContent = "推理中…";
+  // 提交期间高频读取无锁换入遥测，让“换入中 A → B”在卡片上可见
+  const swapTimer = setInterval(refreshSwapLive, 120);
   try {
     const resp = await fetch("/api/predict/text", {
       method: "POST", headers: { "Content-Type": "application/json" },
@@ -438,7 +481,9 @@ async function submitBatch() {
   } catch (e) {
     showBanner("请求服务失败：" + e + "（请确认服务已启动）");
   } finally {
+    clearInterval(swapTimer);
     btn.disabled = false; btn.textContent = "提交推理";
+    refreshState();
   }
 }
 

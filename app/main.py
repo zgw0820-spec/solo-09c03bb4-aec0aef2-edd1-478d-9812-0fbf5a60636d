@@ -90,6 +90,17 @@ def state() -> dict[str, Any]:
     return service.state()
 
 
+@app.get("/api/swap-status")
+def swap_status() -> dict[str, Any]:
+    """换入过程的无锁实时遥测（页面在提交期间高频轮询用）。
+
+    换入临界区由管理器锁串行保护；本端点只读原子引用与计数字段，
+    即使换入正在进行也立即返回当前阶段（probe/materialize/commit）。
+    """
+    assert service is not None, "service not initialized"
+    return service.manager.swap_status()
+
+
 @app.get("/api/example")
 def example() -> dict[str, str]:
     try:

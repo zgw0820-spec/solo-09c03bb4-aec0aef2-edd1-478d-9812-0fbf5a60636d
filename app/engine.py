@@ -9,14 +9,24 @@
       A: (r, D), B: (C, r)               # r 为该适配器的秩
   最终 logits = z0[该行] + Δz[该行]，softmax 得类别概率。
 
-关键并发/内存约束：
+关键并发/内存约束（换入过程已按“两阶段提交”重写）：
   * 每个提交批次只对“本批全部有效行堆叠后的 X”做一次底模前向（BaseHead.forward
     在一次 process 中恰好调用一次）；
-  * AdapterManager 只有一个 _resident 槽位：任意时刻服务内存中至多保留一套 LoRA
-    权重，换线即淘汰旧适配器；acquire/apply 在同一把 threading.Lock 内完成，
-    两个并发批次也不会同时持有两套适配器；
-  * 适配器缺失/损坏/形状不符时抛 AdapterError，由编排层只把该产线分组的行
-    标记为失败，其他产线与底模结果不受影响。
+  * AdapterManager 只有一个 _resident 槽位，所有换线都在同一把 threading.Lock
+    内串行完成；换入分三个阶段：
+      1) probe：用固定 64KiB 块流式校验新 NPZ 的归档完整性（CRC）与 A/B 形状，
+         此阶段不保留任何秩相关数组；文件缺失/损坏/形状不符都在这里失败，
+         **当前驻留的旧适配器原封不动**（即使旧权重源文件已被移走，旧 A/B
+         仍在槽内，原产线再次提交照样命中、出原分数）；
+      2) detach+materialize：probe 通过后先把逻辑槽腾空（旧 Adapter 失去唯一
+         强引用并立即释放其 A/B），再用固定块流式解包新 A/B 到规范 float64
+         矩阵——解包/暂存缓冲大小固定，不随秩增长；任意时刻进程内完整 A/B
+         集合至多一套；
+      3) commit：新 Adapter 原子写入唯一槽位，随后才计算增量。
+  * 并发批次的 apply 临界区串行，两个并发批次也不会同时换入或共存两套适配器；
+    _swap 遥测与 slot_weight_bytes 提供无锁观测点（/api/state、/api/swap-status）。
+  * 适配器缺失/损坏/形状不符时抛 AdapterError（apply 内转成 failed event），
+    由编排层只把该产线分组的行标记为失败，其他产线与底模结果不受影响。
 """
 from __future__ import annotations
 
@@ -28,10 +38,11 @@ import zipfile
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import numpy as np
 
+from . import weights_io
 from .config import MODEL_CONFIG_PATH, REGISTRY_PATH, WEIGHTS_DIR
 from .parsing import ParsedRow
 
@@ -85,6 +96,7 @@ class Stats:
         self.adapter_loads_total = 0       # 成功从磁盘加载 LoRA 的次数
         self.adapter_load_failures_total = 0
         self.adapter_resident_hits_total = 0  # 命中单槽驻留、未读盘的次数
+        self.adapter_swaps_total = 0       # 成功完成“产线 A -> 产线 B”换入的次数
         self.rows_total = 0
         self.rows_ok_total = 0
         self.rows_failed_total = 0
@@ -105,6 +117,10 @@ class Stats:
         with self._lock:
             self.adapter_resident_hits_total += 1
 
+    def inc_swap(self) -> None:
+        with self._lock:
+            self.adapter_swaps_total += 1
+
     def record_batch(self, total: int, ok: int, failed: int) -> None:
         with self._lock:
             self.batches_total += 1
@@ -120,6 +136,7 @@ class Stats:
                 "adapter_loads_total": self.adapter_loads_total,
                 "adapter_load_failures_total": self.adapter_load_failures_total,
                 "adapter_resident_hits_total": self.adapter_resident_hits_total,
+                "adapter_swaps_total": self.adapter_swaps_total,
                 "rows_total": self.rows_total,
                 "rows_ok_total": self.rows_ok_total,
                 "rows_failed_total": self.rows_failed_total,
@@ -164,10 +181,17 @@ class BaseHead:
 
 
 class AdapterManager:
-    """单槽 LoRA 驻留管理器。
+    """单槽 LoRA 驻留管理器（换入两阶段提交）。
 
-    内存不变量：self._resident 至多引用一个 Adapter；任何加载都在 self._lock
-    保护下完成，因此并发批次也不可能让管理器同时保留两套 LoRA。
+    内存不变量（在换入的每个时刻都成立）：
+      * ``self._resident`` 是唯一提交的完整 A/B 集合；逻辑槽数恒为 1；
+      * probe 阶段只做流式校验，不分配秩相关数组，旧驻留不受影响；
+      * materialize 前先把 ``_resident`` 置空并释放旧 Adapter 的强引用，
+        随后新 A/B 才按固定块解包分配——因此切换峰值中完整 A/B 集合至多一套；
+      * 所有状态迁移都在 ``self._lock`` 内串行，并发批次不可能交错换入。
+
+    ``_swap`` / ``slot_weight_bytes`` 另提供无锁只读观测，供页面轮询与
+    核对脚本在换入窗口内采样。
     """
 
     def __init__(self, registry: dict[str, Any], weights_dir: Path, model_cfg: dict[str, Any],
@@ -179,12 +203,33 @@ class AdapterManager:
         self.stats = stats
         self._lock = threading.Lock()
         self._resident: Optional[Adapter] = None
+        # 换入遥测：None 表示当前没有换入；否则为阶段字典（引用整体替换，可无锁读）。
+        self._swap: Optional[dict[str, Any]] = None
+        # 当前槽位 A/B 字节数；换入 detach 瞬间为 0，commit 后为新适配器大小。
+        # 纯 int 赋值在 CPython 下原子，供采样线程无锁读取。
+        self.slot_weight_bytes: int = 0
+        # 可选观测钩子：observer(event_dict)，在锁内各换入阶段回调（测试/实测用）。
+        self.observer: Optional[Callable[[dict[str, Any]], None]] = None
+        # 最近一次成功解包的审计信息（块大小/块数/规范矩阵字节数）。
+        self.last_load_report: Optional[dict[str, Any]] = None
 
     # ---- 状态观测（供 /api/state 与并发测试） ----
     @property
     def resident_line(self) -> Optional[str]:
         with self._lock:
             return self._resident.line if self._resident is not None else None
+
+    def swap_status(self) -> dict[str, Any]:
+        """无锁换入遥测（页面高频轮询/内存采样用，允许读到过渡态）。"""
+        resident = self._resident
+        return {
+            "swap_active": self._swap is not None,
+            "swap": dict(self._swap) if self._swap is not None else None,
+            "resident_line": resident.line if resident is not None else None,
+            "resident_rank": resident.rank if resident is not None else None,
+            "slot_weight_bytes": int(self.slot_weight_bytes),
+            "unpack_chunk_bytes": weights_io.STREAM_CHUNK_BYTES,
+        }
 
     def snapshot(self) -> dict[str, Any]:
         with self._lock:
@@ -195,7 +240,23 @@ class AdapterManager:
                 "resident_rank": a.rank if a is not None else None,
                 "resident_file": a.file if a is not None else None,
                 "resident_array_bytes": a.array_bytes() if a is not None else 0,
+                "resident_A_bytes": int(a.A.nbytes) if a is not None else 0,
+                "resident_B_bytes": int(a.B.nbytes) if a is not None else 0,
+                "slot_weight_bytes": int(self.slot_weight_bytes),
+                # 换入过程遥测（持锁快照通常在换入结束后被读取；实时过渡看 /api/swap-status）
+                "swap": dict(self._swap) if self._swap is not None else None,
+                # 解包路径固定块缓冲上限：与秩无关
+                "unpack_chunk_bytes": weights_io.STREAM_CHUNK_BYTES,
+                "max_complete_weight_sets": 1,
+                "last_load_report": dict(self.last_load_report) if self.last_load_report else None,
             }
+
+    def _observe(self, event: dict[str, Any]) -> None:
+        if self.observer is not None:
+            try:
+                self.observer(event)
+            except Exception:  # noqa: BLE001 - 观测钩子不得影响推理主路径
+                pass
 
     def registry_view(self) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -222,8 +283,37 @@ class AdapterManager:
         path = Path(rel)
         return path if path.is_absolute() else self.weights_dir / path
 
-    def _load_adapter_locked(self, line: str, spec: dict[str, Any]) -> Adapter:
-        """调用方必须持有 self._lock。"""
+    def _shape_problems(self, line: str, fname: str,
+                        a_shape: tuple[int, ...], b_shape: tuple[int, ...],
+                        alpha: float) -> list[str]:
+        """A/B 形状与 alpha 校验；返回人类可读问题列表（空=通过）。"""
+        problems: list[str] = []
+        if len(a_shape) != 2 or len(b_shape) != 2:
+            problems.append(f"A/B 必须都是二维数组，实际 A.shape={a_shape}, B.shape={b_shape}")
+            return problems  # 后续解包依赖二维
+        rank_a, dim_a = a_shape
+        classes_b, rank_b = b_shape
+        if dim_a != self.dim:
+            problems.append(f"A.shape[1]={dim_a} 与特征维度 {self.dim} 不符")
+        if classes_b != self.num_classes:
+            problems.append(f"B.shape[0]={classes_b} 与类别数 {self.num_classes} 不符")
+        if rank_a != rank_b:
+            problems.append(f"A.shape[0]={rank_a} 与 B.shape[1]={rank_b} 秩不一致")
+        if not np.isfinite(alpha) or alpha == 0.0:
+            problems.append(f"alpha 非法: {alpha}")
+        return problems
+
+    def _raise_shape_error(self, line: str, fname: str, problems: list[str]) -> None:
+        raise AdapterError(
+            "ADAPTER_SHAPE",
+            f"产线 '{line}' 的 LoRA 形状校验失败（{fname}）：" + "；".join(problems),
+        )
+
+    def _probe_candidate_locked(self, line: str, spec: dict[str, Any]) -> weights_io.ArchiveProbe:
+        """Phase 1：缺失/归档损坏/形状不符都在这里抛出 AdapterError。
+
+        全程固定块流式读取，不分配 A/B 秩相关数组；调用方保证此刻尚未改动驻留槽。
+        """
         path = self._resolve_path(spec, line)
         if not path.exists():
             raise AdapterError(
@@ -231,83 +321,204 @@ class AdapterManager:
                 f"产线 '{line}' 的 LoRA 权重文件读不到：{path} 不存在",
             )
         try:
-            data = np.load(path, allow_pickle=False)
-            A = np.asarray(data["A"], dtype=np.float64)
-            B = np.asarray(data["B"], dtype=np.float64)
-        except (OSError, zipfile.BadZipFile, KeyError, ValueError) as exc:
+            probe = weights_io.probe_lora_archive(path)
+        except weights_io.WeightArchiveError as exc:
+            code = "ADAPTER_NOT_FOUND" if exc.kind == "not_found" else "ADAPTER_UNREADABLE"
             raise AdapterError(
-                "ADAPTER_UNREADABLE",
-                f"产线 '{line}' 的权重文件无法读取/不是合法 NumPy 权重（{path.name}）：{exc}",
+                code,
+                f"产线 '{line}' 的权重文件无法读取/不是合法 NumPy 权重（{path.name}）：{exc.message}",
+            ) from exc
+        problems = self._shape_problems(line, path.name, probe.a_shape, probe.b_shape, probe.alpha)
+        if problems:
+            self._raise_shape_error(line, path.name, problems)
+        return probe
+
+    def _load_adapter_locked(self, line: str, spec: dict[str, Any]) -> Adapter:
+        """Phase 2：把已通过预检的归档按固定块流式解包为规范 float64 Adapter。
+
+        调用方必须持有 self._lock（或在单线程测试中直接调用）。
+        方法名/签名保留，scripts/verify.py 的加载 spy 仍包裹此方法观测串行度。
+        """
+        path = self._resolve_path(spec, line)
+        if not path.exists():
+            raise AdapterError(
+                "ADAPTER_NOT_FOUND",
+                f"产线 '{line}' 的 LoRA 权重文件读不到：{path} 不存在",
+            )
+        try:
+            weights = weights_io.read_lora_weights(path)
+        except weights_io.WeightArchiveError as exc:
+            code = "ADAPTER_NOT_FOUND" if exc.kind == "not_found" else "ADAPTER_UNREADABLE"
+            raise AdapterError(
+                code,
+                f"产线 '{line}' 的权重文件无法读取/不是合法 NumPy 权重（{path.name}）：{exc.message}",
             ) from exc
 
-        if A.ndim != 2 or B.ndim != 2:
-            raise AdapterError(
-                "ADAPTER_SHAPE",
-                f"产线 '{line}' 权重形状错误：A/B 必须都是二维数组，"
-                f"实际 A.ndim={A.ndim}, B.ndim={B.ndim}（文件 {path.name}）",
-            )
-        rank_a, dim_a = A.shape
-        classes_b, rank_b = B.shape
-        problems: list[str] = []
-        if dim_a != self.dim:
-            problems.append(f"A.shape[1]={dim_a} 与特征维度 {self.dim} 不符")
-        if classes_b != self.num_classes:
-            problems.append(f"B.shape[0]={classes_b} 与类别数 {self.num_classes} 不符")
-        if rank_a != rank_b:
-            problems.append(f"A.shape[0]={rank_a} 与 B.shape[1]={rank_b} 秩不一致")
+        problems = self._shape_problems(
+            line, path.name, weights.A.shape, weights.B.shape, weights.alpha
+        )
         if problems:
-            raise AdapterError(
-                "ADAPTER_SHAPE",
-                f"产线 '{line}' 的 LoRA 形状校验失败（{path.name}）：" + "；".join(problems),
-            )
+            self._raise_shape_error(line, path.name, problems)
 
-        alpha = float(np.asarray(data["alpha"]).item()) if "alpha" in data else 1.0
-        if not np.isfinite(alpha) or alpha == 0.0:
-            raise AdapterError("ADAPTER_SHAPE", f"产线 '{line}' 的 alpha 非法: {alpha}")
+        rank_a, _ = weights.A.shape
+        self.last_load_report = {
+            "line": line,
+            "file": path.name,
+            "rank": int(rank_a),
+            **weights.report.to_dict(),
+        }
         return Adapter(
-            line=line, file=path.name, rank=rank_a, A=A, B=B,
-            alpha=alpha, scale=alpha / rank_a, label=spec.get("label"),
+            line=line, file=path.name, rank=int(rank_a),
+            A=weights.A, B=weights.B, alpha=weights.alpha,
+            scale=weights.alpha / rank_a, label=spec.get("label"),
         )
 
+    def _fail_event(self, line: str, label: Optional[str], exc: AdapterError,
+                    spec: Optional[dict[str, Any]], **extra: Any) -> dict[str, Any]:
+        event: dict[str, Any] = {
+            "line": line,
+            "label": label,
+            "state": "failed",
+            "error_code": exc.code,
+            "error": exc.message,
+            "file": (spec or {}).get("file"),
+        }
+        event.update(extra)
+        return event
+
     def apply(self, line: str, X: np.ndarray) -> tuple[Optional[np.ndarray], dict[str, Any]]:
-        """对某产线分组计算 LoRA 增量。
+        """对某产线分组计算 LoRA 增量（换入两阶段提交，全程持锁）。
 
         返回 (delta_logits, event)。适配器任何问题都转成 event["state"]=="failed"，
-        不抛出，便于编排层做行级隔离。全程持锁：加载/驻留/计算串行，保证单槽不变量。
+        不抛出，便于编排层做行级隔离。
+
+        换入内存时序（新线 != 驻留线时）：
+          probe（旧槽不动，仅固定块缓冲）→ 校验失败：旧槽原样保留；
+          detach（_resident 置空，旧 Adapter 引用释放）→ materialize（固定块
+          流式解包新 A/B，唯一秩相关缓冲就是新一套）→ commit（原子入槽）→ 计算。
         """
-        event: dict[str, Any] = {"line": line, "label": self.registry.get(line, {}).get("label")}
+        label = self.registry.get(line, {}).get("label")
+        event: dict[str, Any] = {"line": line, "label": label}
         with self._lock:
-            if self._resident is not None and self._resident.line == line:
-                adapter = self._resident
+            current = self._resident
+            if current is not None and current.line == line:
+                adapter = current
                 state = "resident_hit"
                 self.stats.inc_resident_hit()
-            else:
-                spec = self.registry.get(line)
-                if spec is None:
-                    self.stats.inc_adapter_failure()
-                    event.update(state="failed", error_code="ADAPTER_NOT_CONFIGURED",
-                                 error=f"产线 '{line}' 未在 adapters.json 注册 LoRA 权重")
-                    return None, event
-                try:
-                    adapter = self._load_adapter_locked(line, spec)
-                except AdapterError as exc:
-                    self.stats.inc_adapter_failure()
-                    event.update(state="failed", error_code=exc.code, error=exc.message,
-                                 file=spec.get("file"))
-                    return None, event
-                # 单槽替换：旧适配器在此失去唯一引用并被释放
-                self._resident = adapter
-                state = "loaded"
-                self.stats.inc_adapter_load()
+                delta = adapter.delta_logits(X)
+                event.update(
+                    state=state,
+                    rank=adapter.rank,
+                    alpha=adapter.alpha,
+                    scale=adapter.scale,
+                    file=adapter.file,
+                    array_bytes=adapter.array_bytes(),
+                    swap_from=None,
+                    swapped=False,
+                )
+                return delta, event
+
+            prev_line = current.line if current is not None else None
+            spec = self.registry.get(line)
+            if spec is None:
+                self.stats.inc_adapter_failure()
+                return None, self._fail_event(
+                    line, label,
+                    AdapterError("ADAPTER_NOT_CONFIGURED",
+                                 f"产线 '{line}' 未在 adapters.json 注册 LoRA 权重"),
+                    None,
+                    swap_from=prev_line,
+                )
+
+            swap: dict[str, Any] = {
+                "from_line": prev_line,
+                "to_line": line,
+                "phase": "probe",
+                "started_at": time.time(),
+                "unpack_chunk_bytes": weights_io.STREAM_CHUNK_BYTES,
+            }
+            self._swap = swap
+            self._observe({"event": "swap_begin", **swap})
+
+            # ---- Phase 1：流式预检（缺失/损坏/形状）；失败绝不触碰旧驻留 ----
+            try:
+                self._probe_candidate_locked(line, spec)
+            except AdapterError as exc:
+                self._swap = None
+                self._observe({"event": "swap_failed", "to_line": line,
+                               "phase": "probe", "code": exc.code,
+                               "resident_kept": prev_line})
+                self.stats.inc_adapter_failure()
+                return None, self._fail_event(
+                    line, label, exc, spec,
+                    swap_from=prev_line, swap_phase="probe",
+                    rollback="resident_untouched",
+                )
+
+            # ---- Phase 2a：腾空唯一槽位，释放旧 A/B 的最后一个强引用 ----
+            swap["phase"] = "materialize"
+            self._swap = swap
+            self.slot_weight_bytes = 0
+            self._resident = None
+            # 关键：apply 栈帧里的 current 也必须释放，否则旧 Adapter 会作为
+            # 局部变量与新权重解包窗口共存，破坏“至多一套完整 A/B”不变量。
+            del current
+            # probe 已完整校验新归档；指定的三类坏权重都在 Phase 1 被拦截，
+            # 不会走到下面的解包。
+            self._observe({"event": "slot_detached", "from_line": prev_line, "to_line": line})
+
+            # ---- Phase 2b：固定块流式解包新一套 A/B（额外缓冲不随秩增长）----
+            try:
+                adapter = self._load_adapter_locked(line, spec)
+            except AdapterError as exc:
+                # 兜底：预检通过后的解包仍失败（如文件在两步之间被移走/内存异常）。
+                # 尝试把上一套从其注册文件重新装回；装不回则显式空槽并如实上报。
+                restored_line: Optional[str] = None
+                if prev_line is not None:
+                    prev_spec = self.registry.get(prev_line) or {}
+                    try:
+                        back = self._load_adapter_locked(prev_line, prev_spec)
+                        self._resident = back
+                        self.slot_weight_bytes = back.array_bytes()
+                        restored_line = prev_line
+                    except AdapterError:
+                        self._resident = None
+                        self.slot_weight_bytes = 0
+                self._swap = None
+                self._observe({"event": "swap_failed", "to_line": line,
+                               "phase": "materialize", "code": exc.code,
+                               "rollback": restored_line})
+                self.stats.inc_adapter_failure()
+                return None, self._fail_event(
+                    line, label, exc, spec,
+                    swap_from=prev_line, swap_phase="materialize",
+                    rollback=("restored_previous" if restored_line else "slot_empty"),
+                    rollback_line=restored_line,
+                )
+
+            # ---- Phase 3：原子提交唯一槽位，旧集合此刻已无引用、由 CPython 立即释放 ----
+            self._resident = adapter
+            self.slot_weight_bytes = adapter.array_bytes()
+            self._swap = None
+            self.stats.inc_adapter_load()
+            if prev_line is not None and prev_line != line:
+                self.stats.inc_swap()
+            self._observe({"event": "swap_committed", "from_line": prev_line, "to_line": line,
+                           "rank": adapter.rank, "array_bytes": adapter.array_bytes(),
+                           "loader_report": self.last_load_report})
 
             delta = adapter.delta_logits(X)
             event.update(
-                state=state,
+                state="loaded",
                 rank=adapter.rank,
                 alpha=adapter.alpha,
                 scale=adapter.scale,
                 file=adapter.file,
                 array_bytes=adapter.array_bytes(),
+                swap_from=prev_line,
+                swapped=prev_line is not None and prev_line != line,
+                unpack_chunk_bytes=weights_io.STREAM_CHUNK_BYTES,
+                load_report=self.last_load_report,
             )
             return delta, event
 

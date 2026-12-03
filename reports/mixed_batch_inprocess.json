@@ -1,0 +1,298 @@
+{
+  "batch_id": "4d527a7c5dd2487f",
+  "mode": "text",
+  "feature_dim": 16,
+  "num_classes": 4,
+  "classes": [
+    "normal",
+    "scratch",
+    "dent",
+    "stain"
+  ],
+  "class_labels_zh": [
+    "正常",
+    "划痕",
+    "凹陷",
+    "污渍"
+  ],
+  "total_rows": 8,
+  "ok_rows": 5,
+  "failed_rows": 3,
+  "elapsed_ms": 2.646,
+  "base_forward_count": 1,
+  "adapter_load_count": 2,
+  "adapter_load_failures": 2,
+  "adapter_events": [
+    {
+      "line": "SMT-A1",
+      "state": "loaded",
+      "rank": 2,
+      "alpha": 2.0,
+      "scale": 1.0,
+      "file": "lora_smt_a1_r2.npz",
+      "array_bytes": 320,
+      "label": "SMT 贴片一线"
+    },
+    {
+      "line": "ASSY-B2",
+      "state": "loaded",
+      "rank": 8,
+      "alpha": 8.0,
+      "scale": 1.0,
+      "file": "lora_assy_b2_r8.npz",
+      "array_bytes": 1280,
+      "label": "组装二线"
+    },
+    {
+      "line": "PACK-C3",
+      "state": "failed",
+      "error_code": "ADAPTER_SHAPE",
+      "error": "产线 'PACK-C3' 的 LoRA 形状校验失败（lora_pack_c3_bad.npz）：A.shape[0]=2 与 B.shape[1]=3 秩不一致",
+      "file": "lora_pack_c3_bad.npz",
+      "label": "包装三线"
+    },
+    {
+      "line": "UNKNOWN-D9",
+      "state": "failed",
+      "error_code": "ADAPTER_NOT_CONFIGURED",
+      "error": "产线 'UNKNOWN-D9' 未在 adapters.json 注册 LoRA 权重",
+      "label": null
+    }
+  ],
+  "rows": [
+    {
+      "seq": 1,
+      "line": "SMT-A1",
+      "line_label": "SMT 贴片一线",
+      "ok": true,
+      "predicted_index": 0,
+      "predicted": "normal",
+      "predicted_zh": "正常",
+      "score": 0.9892916452628414,
+      "probs": [
+        0.9892916452628414,
+        0.002294045361995308,
+        0.0037816650938090955,
+        0.004632644281354212
+      ],
+      "logits": [
+        5.57705887014184,
+        -0.48961351434877526,
+        0.010234106595156663,
+        0.2131975171027407
+      ],
+      "adapter": {
+        "line": "SMT-A1",
+        "rank": 2,
+        "alpha": 2.0,
+        "scale": 1.0,
+        "file": "lora_smt_a1_r2.npz",
+        "load_state": "loaded"
+      },
+      "error_code": null,
+      "error": null
+    },
+    {
+      "seq": 2,
+      "line": "SMT-A1",
+      "line_label": "SMT 贴片一线",
+      "ok": true,
+      "predicted_index": 1,
+      "predicted": "scratch",
+      "predicted_zh": "划痕",
+      "score": 0.9395520383045628,
+      "probs": [
+        0.007276659442381244,
+        0.9395520383045628,
+        0.028082631366169255,
+        0.025088670886886728
+      ],
+      "logits": [
+        -0.07411496081852095,
+        4.786616356770191,
+        1.2763644344782576,
+        1.1636295352460928
+      ],
+      "adapter": {
+        "line": "SMT-A1",
+        "rank": 2,
+        "alpha": 2.0,
+        "scale": 1.0,
+        "file": "lora_smt_a1_r2.npz",
+        "load_state": "loaded"
+      },
+      "error_code": null,
+      "error": null
+    },
+    {
+      "seq": 3,
+      "line": "ASSY-B2",
+      "line_label": "组装二线",
+      "ok": true,
+      "predicted_index": 2,
+      "predicted": "dent",
+      "predicted_zh": "凹陷",
+      "score": 0.9905698837211344,
+      "probs": [
+        0.0027037412682832714,
+        0.005350756442679038,
+        0.9905698837211344,
+        0.001375618567903259
+      ],
+      "logits": [
+        -0.39759775186664453,
+        0.28500372140529157,
+        5.506046196970976,
+        -1.0733307231383309
+      ],
+      "adapter": {
+        "line": "ASSY-B2",
+        "rank": 8,
+        "alpha": 8.0,
+        "scale": 1.0,
+        "file": "lora_assy_b2_r8.npz",
+        "load_state": "loaded"
+      },
+      "error_code": null,
+      "error": null
+    },
+    {
+      "seq": 4,
+      "line": "PACK-C3",
+      "line_label": "包装三线",
+      "ok": false,
+      "predicted_index": null,
+      "predicted": null,
+      "predicted_zh": null,
+      "score": null,
+      "probs": null,
+      "logits": null,
+      "adapter": {
+        "line": "PACK-C3",
+        "rank": null,
+        "file": "lora_pack_c3_bad.npz",
+        "load_state": "failed",
+        "error_code": "ADAPTER_SHAPE"
+      },
+      "error_code": "ADAPTER_SHAPE",
+      "error": "产线 'PACK-C3' 的 LoRA 形状校验失败（lora_pack_c3_bad.npz）：A.shape[0]=2 与 B.shape[1]=3 秩不一致"
+    },
+    {
+      "seq": 5,
+      "line": "SMT-A1",
+      "line_label": "SMT 贴片一线",
+      "ok": true,
+      "predicted_index": 3,
+      "predicted": "stain",
+      "predicted_zh": "污渍",
+      "score": 0.9829232168052584,
+      "probs": [
+        0.007840975433502552,
+        0.0068586738199402555,
+        0.0023771339412988275,
+        0.9829232168052584
+      ],
+      "logits": [
+        0.3236848846933066,
+        0.18983574287213884,
+        -0.8697828237932068,
+        5.154852646544801
+      ],
+      "adapter": {
+        "line": "SMT-A1",
+        "rank": 2,
+        "alpha": 2.0,
+        "scale": 1.0,
+        "file": "lora_smt_a1_r2.npz",
+        "load_state": "loaded"
+      },
+      "error_code": null,
+      "error": null
+    },
+    {
+      "seq": 6,
+      "line": "ASSY-B2",
+      "line_label": "组装二线",
+      "ok": true,
+      "predicted_index": 0,
+      "predicted": "normal",
+      "predicted_zh": "正常",
+      "score": 0.9840751399440298,
+      "probs": [
+        0.9840751399440298,
+        0.006831920033339497,
+        0.0004612351353640758,
+        0.008631704887266719
+      ],
+      "logits": [
+        5.983632229919908,
+        1.0135357257471225,
+        -1.6819173369483231,
+        1.2473720132006156
+      ],
+      "adapter": {
+        "line": "ASSY-B2",
+        "rank": 8,
+        "alpha": 8.0,
+        "scale": 1.0,
+        "file": "lora_assy_b2_r8.npz",
+        "load_state": "loaded"
+      },
+      "error_code": null,
+      "error": null
+    },
+    {
+      "seq": 7,
+      "line": "UNKNOWN-D9",
+      "line_label": null,
+      "ok": false,
+      "predicted_index": null,
+      "predicted": null,
+      "predicted_zh": null,
+      "score": null,
+      "probs": null,
+      "logits": null,
+      "adapter": {
+        "line": "UNKNOWN-D9",
+        "rank": null,
+        "file": null,
+        "load_state": "failed",
+        "error_code": "ADAPTER_NOT_CONFIGURED"
+      },
+      "error_code": "ADAPTER_NOT_CONFIGURED",
+      "error": "产线 'UNKNOWN-D9' 未在 adapters.json 注册 LoRA 权重"
+    },
+    {
+      "seq": 8,
+      "line": "SMT-A1",
+      "line_label": "SMT 贴片一线",
+      "ok": false,
+      "predicted_index": null,
+      "predicted": null,
+      "predicted_zh": null,
+      "score": null,
+      "probs": null,
+      "logits": null,
+      "adapter": null,
+      "error_code": "PARSE_DIM_MISMATCH",
+      "error": "特征维度为 3，底模要求 16 维；请检查是否漏写/多写数值"
+    }
+  ],
+  "counters": {
+    "batches_total": 1,
+    "base_forwards_total": 1,
+    "adapter_loads_total": 2,
+    "adapter_load_failures_total": 2,
+    "adapter_resident_hits_total": 0,
+    "rows_total": 8,
+    "rows_ok_total": 5,
+    "rows_failed_total": 3
+  },
+  "resident": {
+    "lora_resident_slots": 1,
+    "resident_line": "ASSY-B2",
+    "resident_rank": 8,
+    "resident_file": "lora_assy_b2_r8.npz",
+    "resident_array_bytes": 1280
+  }
+}

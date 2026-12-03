@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>缺陷分类 LoRA 推理平台 · 多产线共底模</title>
+<style>
+  :root {
+    --bg: #f4f6fa; --panel: #ffffff; --ink: #1f2733; --muted: #6b7686;
+    --line: #e3e8f0; --brand: #2456d6; --brand-dark: #1b3f9e;
+    --ok: #15803d; --ok-bg: #e8f6ec; --bad: #b91c1c; --bad-bg: #fdecec;
+    --warn: #b45309; --warn-bg: #fdf3e3; --hit: #0e7490; --hit-bg: #e5f6fa;
+    --shadow: 0 1px 3px rgba(16,24,40,.08), 0 1px 2px rgba(16,24,40,.04);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    font-size: 14px; line-height: 1.55; }
+  header.top { background: linear-gradient(120deg, #16233f, #2456d6); color: #fff;
+    padding: 18px 28px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  header.top h1 { font-size: 19px; margin: 0; font-weight: 700; letter-spacing: .5px; }
+  header.top .sub { color: #cdd9f7; font-size: 12.5px; margin-top: 3px; }
+  header.top .badge { margin-left: auto; background: rgba(255,255,255,.14); border: 1px solid rgba(255,255,255,.25);
+    border-radius: 999px; padding: 5px 12px; font-size: 12px; white-space: nowrap; }
+  .wrap { max-width: 1560px; margin: 0 auto; padding: 18px 24px 40px; }
+
+  .cards { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 12px; margin-bottom: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 14px 16px; box-shadow: var(--shadow); min-width: 0; }
+  .card .k { color: var(--muted); font-size: 12.5px; display: flex; align-items: center; gap: 6px; }
+  .card .v { font-size: 30px; font-weight: 750; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .card .v small { font-size: 13px; font-weight: 500; color: var(--muted); }
+  .card .extra { font-size: 11.5px; color: var(--muted); margin-top: 2px; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap; }
+  .card.accent { border-color: #b9ccf7; background: linear-gradient(180deg, #f7f9ff, #fff); }
+  .card.accent .v { color: var(--brand); }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #9aa4b5; }
+  .dot.live { background: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.18); }
+  .dot.empty { background: #cbd2de; }
+
+  .grid { display: grid; grid-template-columns: minmax(380px, 460px) 1fr; gap: 16px; align-items: start; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: var(--shadow); padding: 16px; }
+  .panel h2 { font-size: 15px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+  .panel h2 .tag { font-size: 11px; font-weight: 500; color: var(--brand); background: #eef3ff;
+    border: 1px solid #d5e0fb; border-radius: 6px; padding: 1px 7px; }
+  textarea { width: 100%; min-height: 260px; resize: vertical; border: 1px solid var(--line);
+    border-radius: 9px; padding: 10px 12px; font-family: var(--mono); font-size: 12.5px;
+    line-height: 1.7; color: #22304a; background: #fbfcfe; outline: none; }
+  textarea:focus { border-color: var(--brand); box-shadow: 0 0 0 3px rgba(36,86,214,.12); }
+  .btn-row { display: flex; gap: 8px; margin: 10px 0 4px; flex-wrap: wrap; }
+  button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--line);
+    background: #fff; color: var(--ink); padding: 8px 14px; font-weight: 600; transition: .12s; }
+  button:hover { border-color: #b9c4d8; background: #f7f9fc; }
+  button.primary { background: var(--brand); border-color: var(--brand); color: #fff; padding: 9px 22px; font-size: 14px; }
+  button.primary:hover { background: var(--brand-dark); }
+  button:disabled { opacity: .55; cursor: wait; }
+  .hint { background: #f8fafc; border: 1px dashed #cfd8e6; border-radius: 9px; padding: 10px 12px;
+    font-size: 12.3px; color: #475569; margin-top: 12px; }
+  .hint code, code { font-family: var(--mono); font-size: 11.8px; background: #eef2f8;
+    padding: 1px 5px; border-radius: 4px; color: #27407a; }
+  .hint p { margin: 4px 0; }
+  .reg-table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12.3px; }
+  .reg-table th, .reg-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line);
+    vertical-align: middle; }
+  .reg-table th { color: var(--muted); font-weight: 600; font-size: 11.5px; }
+  .mono { font-family: var(--mono); }
+
+  .meta-bar { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: center;
+    font-size: 12.5px; color: var(--muted); margin-bottom: 10px; }
+  .meta-bar b { color: var(--ink); font-weight: 650; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px; padding: 2px 10px;
+    font-size: 11.5px; font-weight: 600; border: 1px solid transparent; white-space: nowrap; }
+  .pill.loaded { color: var(--brand-dark); background: #eef3ff; border-color: #d5e0fb; }
+  .pill.hit { color: var(--hit); background: var(--hit-bg); border-color: #bfe6ef; }
+  .pill.failed { color: var(--bad); background: var(--bad-bg); border-color: #f3c6c6; }
+  .pill.info { color: #475569; background: #f1f4f9; border-color: var(--line); }
+
+  .table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; }
+  table.results { width: 100%; border-collapse: collapse; min-width: 1080px; font-size: 12.8px; }
+  table.results th { position: sticky; top: 0; background: #f0f3f9; color: #44506a; font-weight: 650;
+    text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; z-index: 1; }
+  table.results td { padding: 9px 10px; border-bottom: 1px solid #edf0f6; vertical-align: top; }
+  table.results tr:last-child td { border-bottom: none; }
+  table.results tr.row-fail { background: #fff8f8; }
+  table.results tr.row-ok:hover { background: #f8faff; }
+  .status { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; font-size: 12px;
+    border-radius: 999px; padding: 3px 10px; white-space: nowrap; }
+  .status.ok { color: var(--ok); background: var(--ok-bg); }
+  .status.fail { color: var(--bad); background: var(--bad-bg); }
+  .line-name { font-weight: 700; font-family: var(--mono); font-size: 12.3px; }
+  .line-label { color: var(--muted); font-size: 11.5px; }
+  .pred-zh { font-weight: 750; font-size: 13.5px; }
+  .pred-en { color: var(--muted); font-size: 11.3px; font-family: var(--mono); }
+  .score-cell { min-width: 110px; }
+  .score-num { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .bar { height: 6px; background: #e8ecf4; border-radius: 99px; margin-top: 4px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: linear-gradient(90deg, #4f7df0, #2456d6); border-radius: 99px; }
+  .probs { display: grid; grid-template-columns: repeat(4, minmax(64px, 1fr)); gap: 4px 8px; min-width: 260px; }
+  .prob { font-size: 10.8px; color: var(--muted); }
+  .prob .pbar { height: 4px; background: #e8ecf4; border-radius: 99px; margin-top: 2px; overflow: hidden; }
+  .prob .pbar > i { display: block; height: 100%; background: #7c9cf0; }
+  .prob.top .pbar > i { background: var(--brand); }
+  .prob b { color: #33415c; font-variant-numeric: tabular-nums; }
+  .adapter-cell { font-size: 11.5px; color: #475569; }
+  .adapter-cell code { font-size: 10.8px; }
+  .err { color: var(--bad); font-size: 12px; max-width: 300px; }
+  .err code { background: var(--bad-bg); color: var(--bad); }
+  .empty-state { text-align: center; color: var(--muted); padding: 46px 10px; font-size: 13.5px; }
+  .empty-state .big { font-size: 34px; display: block; margin-bottom: 8px; }
+  .banner { display: none; border-radius: 9px; padding: 10px 14px; margin-bottom: 12px; font-size: 13px;
+    border: 1px solid; }
+  .banner.error { display: block; color: var(--bad); background: var(--bad-bg); border-color: #f3c6c6; }
+  details.json { margin-top: 12px; }
+  details.json summary { cursor: pointer; color: var(--brand); font-weight: 600; font-size: 12.8px; }
+  pre.json-out { background: #101828; color: #d7e2ff; border-radius: 10px; padding: 14px; overflow: auto;
+    max-height: 380px; font-family: var(--mono); font-size: 11.6px; line-height: 1.6; margin: 10px 0 0; }
+  footer { max-width: 1560px; margin: 0 auto; padding: 0 24px 30px; color: var(--muted); font-size: 12px; }
+  @media (max-width: 1100px) {
+    .cards { grid-template-columns: repeat(2, 1fr); }
+    .grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>缺陷分类 LoRA 推理平台</h1>
+    <div class="sub">多产线共享同一套 NumPy 线性分类底模 · 各产线独立 LoRA 权重 · 粘贴多行一次提交</div>
+  </div>
+  <span class="badge">底模每批仅 1 次前向 ｜ LoRA 内存单槽驻留（最多 1 套）</span>
+</header>
+
+<div class="wrap">
+  <section class="cards" aria-label="计数与驻留状态">
+    <div class="card accent">
+      <div class="k">本批 · 底模前向次数</div>
+      <div class="v" id="c-base-batch">–</div>
+      <div class="extra" id="c-base-batch-extra">提交后显示该批次计数</div>
+    </div>
+    <div class="card accent">
+      <div class="k">本批 · 适配器加载次数</div>
+      <div class="v" id="c-load-batch">–</div>
+      <div class="extra" id="c-load-batch-extra">实际从磁盘成功加载的 LoRA 文件数</div>
+    </div>
+    <div class="card">
+      <div class="k">服务累计 · 底模前向</div>
+      <div class="v" id="c-base-total">–</div>
+      <div class="extra">每个提交批次恰好 +1</div>
+    </div>
+    <div class="card">
+      <div class="k">服务累计 · LoRA 加载 / 失败</div>
+      <div class="v"><span id="c-load-total">–</span><small> / </small><span id="c-load-fail" style="color:var(--bad)">–</span></div>
+      <div class="extra">命中驻留未读盘：<span id="c-hit-total">0</span> 次</div>
+    </div>
+    <div class="card">
+      <div class="k">当前驻留 LoRA（单槽）</div>
+      <div class="v" style="font-size:19px; padding-top:8px;" id="c-resident">
+        <span class="dot empty" id="c-resident-dot"></span> <span id="c-resident-text">空闲</span>
+      </div>
+      <div class="extra" id="c-resident-extra">同一时刻内存至多保留一套适配器</div>
+    </div>
+  </section>
+
+  <div class="grid">
+    <section class="panel">
+      <h2>批量输入 <span class="tag">多行粘贴</span></h2>
+      <textarea id="input" spellcheck="false" placeholder="每行一条：产线名 + 16 维特征向量，例如：&#10;SMT-A1,0.12,-0.34,0.56,...,0.78&#10;ASSY-B2 0.11 -0.22 0.33 ...&#10;&#10;支持逗号 / 空格 / 制表符 / 分号分隔；# 开头为注释；空行忽略。"></textarea>
+      <div class="btn-row">
+        <button class="primary" id="btn-submit">提交推理</button>
+        <button id="btn-example">填入混合示例</button>
+        <button id="btn-clear">清空</button>
+      </div>
+      <div class="banner" id="banner"></div>
+      <div class="hint">
+        <p><b>粘贴格式</b>：每行 <code>产线名</code> 后接恰好 <b>16</b> 个浮点数，分隔符不限。</p>
+        <p>示例批含：秩 2 的 <code>SMT-A1</code>、秩 8 的 <code>ASSY-B2</code>、坏权重 <code>PACK-C3</code>、未注册 <code>UNKNOWN-D9</code> 与一行维度错误——坏行只标失败，不影响其他行。</p>
+        <p>分数口径：<code>logits = W0·x+b0 + (α/r)·(x·Aᵀ)·Bᵀ</code>，展示各类 softmax 概率与预测置信度；批量逐行分数与单行单跑一致。</p>
+      </div>
+      <table class="reg-table" id="reg-table">
+        <thead><tr><th>产线名</th><th>说明</th><th>秩</th><th>权重文件</th><th>状态</th></tr></thead>
+        <tbody><tr><td colspan="5" style="color:var(--muted)">加载注册表中…</td></tr></tbody>
+      </table>
+    </section>
+
+    <section class="panel">
+      <h2>推理结果 <span class="tag" id="result-tag">按原行序</span></h2>
+      <div class="meta-bar" id="meta-bar">
+        <span>尚未提交。</span>
+      </div>
+      <div id="events-strip" style="margin-bottom:10px;"></div>
+      <div class="table-scroll">
+        <table class="results">
+          <thead>
+            <tr>
+              <th>#</th><th>产线</th><th>状态</th><th>预测缺陷</th><th>置信度</th>
+              <th>类别概率（正常/划痕/凹陷/污渍）</th><th>LoRA 适配器</th><th>说明 / 错误原因</th>
+            </tr>
+          </thead>
+          <tbody id="rows-body">
+            <tr><td colspan="8"><div class="empty-state"><span class="big">🧪</span>
+              在左侧粘贴多行“产线名 + 特征向量”，或点击「填入混合示例」后提交。<br>
+              结果将严格按粘贴顺序逐行返回，坏权重/坏格式只失败对应行。</div></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <details class="json" id="json-details">
+        <summary>查看完整 JSON 响应（含 logits / 计数 / 批次号）</summary>
+        <pre class="json-out" id="json-out">// 提交后这里显示完整响应</pre>
+      </details>
+    </section>
+  </div>
+</div>
+
+<footer>
+  FastAPI + NumPy ｜ 底模固定线性分类头每批一次前向 ｜ AdapterManager 单槽锁保护，并发批次不共存两套 LoRA ｜
+  权重缺失/损坏/形状不符仅使依赖该适配器的行失败 ｜ 接口：<code>POST /api/predict/text</code>、<code>POST /api/predict</code>、<code>GET /api/state</code>
+</footer>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const inputEl = $("input"), bannerEl = $("banner"), bodyEl = $("rows-body"),
+      metaEl = $("meta-bar"), eventsEl = $("events-strip"), jsonEl = $("json-out"),
+      jsonDetails = $("json-details");
+
+function esc(s) { return String(s == null ? "" : s); }
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text !== undefined) n.textContent = text;
+  return n;
+}
+function pct(v) { return (v * 100).toFixed(2) + "%"; }
+
+function showBanner(msg) {
+  bannerEl.textContent = msg;
+  bannerEl.className = "banner error";
+}
+function clearBanner() { bannerEl.className = "banner"; bannerEl.textContent = ""; }
+
+function renderState(s) {
+  const c = s.counters || {};
+  $("c-base-total").textContent = c.base_forwards_total ?? "–";
+  $("c-load-total").textContent = c.adapter_loads_total ?? "–";
+  $("c-load-fail").textContent = c.adapter_load_failures_total ?? "–";
+  $("c-hit-total").textContent = c.adapter_resident_hits_total ?? 0;
+  const r = s.resident || {};
+  if (r.resident_line) {
+    $("c-resident-dot").className = "dot live";
+    $("c-resident-text").textContent = r.resident_line + " · r=" + r.resident_rank;
+    $("c-resident-extra").textContent = r.resident_file + " ｜ 数组约 " +
+      ((r.resident_array_bytes || 0) / 1024).toFixed(1) + " KiB ｜ 槽位 1/1";
+  } else {
+    $("c-resident-dot").className = "dot empty";
+    $("c-resident-text").textContent = "空闲（未加载）";
+    $("c-resident-extra").textContent = "同一时刻内存至多保留一套适配器";
+  }
+  const tb = $("reg-table").querySelector("tbody");
+  tb.textContent = "";
+  (s.registry || []).forEach((r) => {
+    const tr = el("tr");
+    const tdLine = el("td"); tdLine.appendChild(el("span", "line-name", r.line));
+    if (r.label) tdLine.appendChild(el("div", "line-label", r.label));
+    const tdDesc = el("td", "", r.role || "");
+    const tdRank = el("td", "mono", r.rank_hint != null ? ("r=" + r.rank_hint) : "–");
+    const tdFile = el("td", "mono", r.file);
+    const tdStatus = el("td");
+    const pill = el("span", "pill " + (r.file_exists ? "loaded" : "failed"),
+      r.file_exists ? "文件存在" : "文件缺失");
+    tdStatus.appendChild(pill);
+    tr.append(tdLine, tdDesc, tdRank, tdFile, tdStatus);
+    tb.appendChild(tr);
+  });
+}
+
+async function refreshState() {
+  try {
+    const resp = await fetch("/api/state", { cache: "no-store" });
+    if (resp.ok) renderState(await resp.json());
+  } catch (_) { /* 自动刷新静默失败 */ }
+}
+
+function renderEvents(data) {
+  eventsEl.textContent = "";
+  const title = el("div", "", "本批适配器事件：");
+  title.style.cssText = "font-size:12.5px;color:var(--muted);margin-bottom:6px;";
+  eventsEl.appendChild(title);
+  const wrap = el("div", "", "");
+  wrap.style.display = "flex"; wrap.style.flexWrap = "wrap"; wrap.style.gap = "6px";
+  (data.adapter_events || []).forEach((e) => {
+    let cls = "info", txt;
+    if (e.state === "loaded") { cls = "loaded"; txt = e.line + " 加载 r=" + e.rank; }
+    else if (e.state === "resident_hit") { cls = "hit"; txt = e.line + " 驻留命中 r=" + e.rank; }
+    else { cls = "failed"; txt = e.line + " 加载失败：" + (e.error_code || "ERROR"); }
+    wrap.appendChild(el("span", "pill " + cls, txt));
+  });
+  if (!data.adapter_events.length) wrap.appendChild(el("span", "pill info", "本批无有效产线分组"));
+  eventsEl.appendChild(wrap);
+}
+
+function renderProbs(row) {
+  const box = el("div", "probs");
+  const names = ["正常", "划痕", "凹陷", "污渍"];
+  const probs = row.probs || [];
+  const topIdx = row.predicted_index;
+  probs.forEach((p, i) => {
+    const d = el("div", "prob" + (i === topIdx ? " top" : ""));
+    const lab = el("div", "", names[i] || ("c" + i));
+    const b = el("b", "", p.toFixed(3));
+    lab.appendChild(document.createTextNode(" ")); lab.appendChild(b);
+    const track = el("div", "pbar");
+    const fill = el("i"); fill.style.width = Math.max(1.5, p * 100).toFixed(2) + "%";
+    track.appendChild(fill);
+    d.append(lab, track);
+    box.appendChild(d);
+  });
+  return box;
+}
+
+function renderRows(data) {
+  bodyEl.textContent = "";
+  data.rows.forEach((row) => {
+    const tr = el("tr", row.ok ? "row-ok" : "row-fail");
+
+    tr.appendChild(el("td", "mono", String(row.seq)));
+
+    const tdLine = el("td");
+    tdLine.appendChild(el("span", "line-name", row.line || "（无）"));
+    if (row.line_label) tdLine.appendChild(el("div", "line-label", row.line_label));
+    tr.appendChild(tdLine);
+
+    const tdStatus = el("td");
+    tdStatus.appendChild(row.ok
+      ? el("span", "status ok", "● 成功")
+      : el("span", "status fail", "● 失败"));
+    tr.appendChild(tdStatus);
+
+    if (row.ok) {
+      const tdPred = el("td");
+      tdPred.appendChild(el("div", "pred-zh", row.predicted_zh || row.predicted));
+      tdPred.appendChild(el("div", "pred-en", row.predicted));
+      tr.appendChild(tdPred);
+
+      const tdScore = el("td", "score-cell");
+      tdScore.appendChild(el("span", "score-num", pct(row.score)));
+      const bar = el("div", "bar"); const fill = el("i");
+      fill.style.width = (row.score * 100).toFixed(2) + "%";
+      bar.appendChild(fill); tdScore.appendChild(bar);
+      tr.appendChild(tdScore);
+
+      const tdProbs = el("td");
+      tdProbs.appendChild(renderProbs(row));
+      tr.appendChild(tdProbs);
+
+      const tdAd = el("td", "adapter-cell");
+      const a = row.adapter || {};
+      const chip = el("span", "pill " + (a.load_state === "loaded" ? "loaded" : "hit"),
+        "LoRA r=" + (a.rank != null ? a.rank : "?"));
+      tdAd.appendChild(chip);
+      tdAd.appendChild(el("div", "mono", a.file || ""));
+      tdAd.appendChild(el("div", "", "α=" + (a.alpha ?? "–") + " scale=" + (a.scale ?? "–")));
+      tr.appendChild(tdAd);
+
+      tr.appendChild(el("td", "", "—"));
+    } else {
+      tr.appendChild(el("td", "", "—"));
+      tr.appendChild(el("td", "", "—"));
+      tr.appendChild(el("td", "", "—"));
+
+      const tdAd = el("td", "adapter-cell");
+      if (row.adapter && row.adapter.line) {
+        tdAd.appendChild(el("span", "pill failed", (row.adapter.load_state === "failed" ? "适配器不可用" : "适配器")));
+        if (row.adapter.file) tdAd.appendChild(el("div", "mono", row.adapter.file));
+      } else {
+        tdAd.appendChild(el("span", "pill info", "未进入适配器计算"));
+      }
+      tr.appendChild(tdAd);
+
+      const tdErr = el("td", "err");
+      const code = el("code", row.error_code || "ERROR");
+      tdErr.appendChild(code);
+      tdErr.appendChild(document.createTextNode(" " + (row.error || "")));
+      tr.appendChild(tdErr);
+    }
+    bodyEl.appendChild(tr);
+  });
+}
+
+function renderResult(data) {
+  $("c-base-batch").textContent = String(data.base_forward_count);
+  $("c-base-batch-extra").textContent = "batch " + data.batch_id + " ｜ " +
+    data.total_rows + " 行有效堆叠后一次前向";
+  $("c-load-batch").textContent = String(data.adapter_load_count);
+  $("c-load-batch-extra").textContent = "另有失败加载 " + data.adapter_load_failures + " 次（见事件/错误行）";
+
+  metaEl.textContent = "";
+  const parts = [
+    ["批次号", data.batch_id],
+    ["模式", data.mode],
+    ["总行数", data.total_rows],
+    ["成功", data.ok_rows],
+    ["失败", data.failed_rows],
+    ["耗时", data.elapsed_ms + " ms"],
+    ["特征维", data.feature_dim],
+  ];
+  parts.forEach(([k, v], i) => {
+    if (i) metaEl.appendChild(document.createTextNode("　｜　"));
+    metaEl.appendChild(el("span", "", k + "："));
+    metaEl.appendChild(el("b", "", String(v)));
+  });
+  renderEvents(data);
+  renderRows(data);
+  jsonEl.textContent = JSON.stringify(data, null, 2);
+  jsonDetails.open = false;
+  refreshState();
+}
+
+async function submitBatch() {
+  clearBanner();
+  const text = inputEl.value;
+  if (!text.trim()) { showBanner("请先粘贴多行输入，或点击「填入混合示例」。"); return; }
+  const btn = $("btn-submit");
+  btn.disabled = true; btn.textContent = "推理中…";
+  try {
+    const resp = await fetch("/api/predict/text", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      showBanner((data && data.detail) ? String(data.detail) : ("请求失败 HTTP " + resp.status));
+      return;
+    }
+    renderResult(data);
+  } catch (e) {
+    showBanner("请求服务失败：" + e + "（请确认服务已启动）");
+  } finally {
+    btn.disabled = false; btn.textContent = "提交推理";
+  }
+}
+
+$("btn-submit").addEventListener("click", submitBatch);
+$("btn-clear").addEventListener("click", () => { inputEl.value = ""; clearBanner(); inputEl.focus(); });
+$("btn-example").addEventListener("click", async () => {
+  clearBanner();
+  try {
+    const resp = await fetch("/api/example", { cache: "no-store" });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    const data = await resp.json();
+    inputEl.value = data.text;
+  } catch (e) {
+    showBanner("示例文件加载失败：" + e);
+  }
+});
+inputEl.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); submitBatch(); }
+});
+
+refreshState();
+setInterval(refreshState, 4000);
+</script>
+</body>
+</html>

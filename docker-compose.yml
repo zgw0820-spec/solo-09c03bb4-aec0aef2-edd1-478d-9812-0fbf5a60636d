@@ -1,0 +1,28 @@
+services:
+  defect-lora-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: defect-lora-web:1.0.0
+    container_name: defect-lora-web
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      # 容器内路径与 Dockerfile 默认值一致，显式写出便于运维核对
+      WEIGHTS_DIR: /app/weights
+      CONFIG_DIR: /app/config
+      REGISTRY_PATH: /app/config/adapters.json
+      MODEL_CONFIG_PATH: /app/config/model_config.json
+      EXAMPLE_FILE: /app/examples/mixed_batch.txt
+    volumes:
+      # 只读挂载：替换 weights/ 或 config/adapters.json 后重启容器即可生效，无需重建镜像
+      - ./weights:/app/weights:ro
+      - ./config:/app/config:ro
+      - ./examples:/app/examples:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; r=urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3); sys.exit(0 if r.status==200 else 1)"]
+      interval: 10s
+      timeout: 4s
+      start_period: 8s
+      retries: 5

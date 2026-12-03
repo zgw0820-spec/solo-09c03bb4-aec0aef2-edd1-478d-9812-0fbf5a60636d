@@ -1,0 +1,113 @@
+验证开始 2026-12-03 04:38:54
+Python 3.11.2 | NumPy 2.4.6 | root=/workspace
+
+==============================================================================
+1. 批量结果 vs 各自单跑（进程内，两套不同秩 LoRA）
+==============================================================================
+  批处理耗时 3.136 ms，batch=b687eede641e43fa
+  [PASS] 本批底模前向恰好 1 次 — base_forward_count=1
+  [PASS] 返回行数与输入一致
+  [PASS] 行序严格按原序（seq=1..N）
+  [PASS] 全部行成功（仅两条可用产线） — ok=14 failed=0
+  [PASS] 本批适配器加载 2 次（SMT r2 + ASSY r8 各一次） — load_count=2
+  [PASS] 行#1 SMT-A1 与磁盘 gold 一致 (logits Δ=1.11e-16) — pred=正常 score=1.000000 pΔ=0.00e+00
+  [PASS] 行#2 SMT-A1 与磁盘 gold 一致 (logits Δ=1.78e-15) — pred=划痕 score=0.999754 pΔ=1.90e-19
+  [PASS] 行#3 SMT-A1 与磁盘 gold 一致 (logits Δ=1.78e-15) — pred=凹陷 score=0.999997 pΔ=4.24e-21
+  [PASS] 行#4 SMT-A1 与磁盘 gold 一致 (logits Δ=3.55e-15) — pred=污渍 score=0.999993 pΔ=1.36e-20
+  [PASS] 行#5 ASSY-B2 与磁盘 gold 一致 (logits Δ=2.22e-16) — pred=正常 score=0.886954 pΔ=2.78e-17
+  [PASS] 行#6 ASSY-B2 与磁盘 gold 一致 (logits Δ=8.88e-16) — pred=凹陷 score=0.956145 pΔ=4.16e-17
+  [PASS] 行#7 ASSY-B2 与磁盘 gold 一致 (logits Δ=8.88e-16) — pred=正常 score=0.774925 pΔ=3.05e-16
+  [PASS] 行#8 ASSY-B2 与磁盘 gold 一致 (logits Δ=4.44e-16) — pred=凹陷 score=0.981545 pΔ=1.39e-17
+  [PASS] 行#9 ASSY-B2 与磁盘 gold 一致 (logits Δ=1.11e-15) — pred=凹陷 score=0.921065 pΔ=8.67e-18
+  [PASS] 行#10 SMT-A1 与磁盘 gold 一致 (logits Δ=8.88e-16) — pred=污渍 score=0.992980 pΔ=0.00e+00
+  [PASS] 行#11 SMT-A1 与磁盘 gold 一致 (logits Δ=5.27e-16) — pred=凹陷 score=0.510088 pΔ=1.11e-16
+  [PASS] 行#12 ASSY-B2 与磁盘 gold 一致 (logits Δ=8.88e-16) — pred=正常 score=0.784984 pΔ=2.22e-16
+  [PASS] 行#13 ASSY-B2 与磁盘 gold 一致 (logits Δ=8.88e-16) — pred=正常 score=0.999511 pΔ=0.00e+00
+  [PASS] 行#14 ASSY-B2 与磁盘 gold 一致 (logits Δ=1.11e-16) — pred=划痕 score=0.607912 pΔ=1.39e-17
+  [PASS] 批量 vs predict_single 单行路径概率一致 — max prob Δ=3.05e-16
+  最大 logits 绝对差 = 3.553e-15；最大概率绝对差 = 3.053e-16；批量/单跑概率差 = 3.053e-16
+
+==============================================================================
+2. 随仓混合示例：坏权重 / 未注册 / 维度错误的行级隔离
+==============================================================================
+  [PASS] 示例解析出 8 个数据行 — total=8
+  [PASS] 本批底模前向 1 次（7 个有效向量堆叠）
+  [PASS] 成功 5 行 / 失败 3 行 — ok=5 failed=3
+  [PASS] 本批成功加载适配器 2 次 — loads=2
+  [PASS] 适配器失败事件 2 个（坏形状 + 未注册） — failures=2
+  [PASS] 行#1 SMT-A1 -> 成功 — actual ok=True code=None err=None
+  [PASS] 行#1 分数与单跑一致 — logits Δ=1.21e-16 pΔ=4.34e-18 pred=正常 score=0.9893
+  [PASS] 行#2 SMT-A1 -> 成功 — actual ok=True code=None err=None
+  [PASS] 行#2 分数与单跑一致 — logits Δ=2.22e-16 pΔ=0.00e+00 pred=划痕 score=0.9396
+  [PASS] 行#3 ASSY-B2 -> 成功 — actual ok=True code=None err=None
+  [PASS] 行#3 分数与单跑一致 — logits Δ=2.78e-16 pΔ=0.00e+00 pred=凹陷 score=0.9906
+  [PASS] 行#4 PACK-C3 -> 失败/ADAPTER_SHAPE — actual ok=False code=ADAPTER_SHAPE err=产线 'PACK-C3' 的 LoRA 形状校验失败（lora_pack_c3_bad.npz）：A.shape[0]=2 与 B.shape[1]=3 秩不一致
+  [PASS] 行#5 SMT-A1 -> 成功 — actual ok=True code=None err=None
+  [PASS] 行#5 分数与单跑一致 — logits Δ=2.22e-16 pΔ=6.07e-18 pred=污渍 score=0.9829
+  [PASS] 行#6 ASSY-B2 -> 成功 — actual ok=True code=None err=None
+  [PASS] 行#6 分数与单跑一致 — logits Δ=4.44e-16 pΔ=6.07e-18 pred=正常 score=0.9841
+  [PASS] 行#7 UNKNOWN-D9 -> 失败/ADAPTER_NOT_CONFIGURED — actual ok=False code=ADAPTER_NOT_CONFIGURED err=产线 'UNKNOWN-D9' 未在 adapters.json 注册 LoRA 权重
+  [PASS] 行#8 SMT-A1 -> 失败/PARSE_DIM_MISMATCH — actual ok=False code=PARSE_DIM_MISMATCH err=特征维度为 3，底模要求 16 维；请检查是否漏写/多写数值
+  坏权重行错误信息：产线 'PACK-C3' 的 LoRA 形状校验失败（lora_pack_c3_bad.npz）：A.shape[0]=2 与 B.shape[1]=3 秩不一致
+  未注册行错误信息：产线 'UNKNOWN-D9' 未在 adapters.json 注册 LoRA 权重
+  维度错误行错误信息：特征维度为 3，底模要求 16 维；请检查是否漏写/多写数值
+
+==============================================================================
+3. 临时注册表：文件缺失 / 文件损坏 / 形状错误 三种坏权重 + 好权重隔离
+==============================================================================
+  [PASS] 5 行全部得到终态（无异常抛出）
+  [PASS] GOOD-LINE 两行成功
+  [PASS] MISS-LINE -> ADAPTER_NOT_FOUND — 产线 'MISS-LINE' 的 LoRA 权重文件读不到：/tmp/lora-verify-jxde31wo/does_not_exist.npz 不存在
+  [PASS] CORRUPT-LINE -> ADAPTER_UNREADABLE — 产线 'CORRUPT-LINE' 的权重文件无法读取/不是合法 NumPy 权重（corrupt.npz）：This file contains pickled (object) data. If you trust the file you can load it unsafely using the `allow_pickle=` keyword argument or `pickle.load()`.
+  [PASS] SHAPE-LINE -> ADAPTER_SHAPE — 产线 'SHAPE-LINE' 的 LoRA 形状校验失败（shapebad.npz）：A.shape[0]=2 与 B.shape[1]=3 秩不一致
+  [PASS] 临时好权重行#1 分数与单跑一致 — Δ=1.78e-15
+  [PASS] 临时好权重行#5 分数与单跑一致 — Δ=1.78e-15
+  [PASS] 管理器始终单槽（lora_resident_slots=1） — {'lora_resident_slots': 1, 'resident_line': 'GOOD-LINE', 'resident_rank': 3, 'resident_file': 'good_r3.npz', 'resident_array_bytes': 480}
+  [PASS] 失败加载后驻留仍为最后成功的 GOOD-LINE（坏权重未污染驻留） — resident=GOOD-LINE
+
+==============================================================================
+4. 单槽淘汰 + 8 线程并发批处理（加载器 spy 观测串行度）
+==============================================================================
+  [PASS] 首次 apply SMT-A1 状态 loaded
+  [PASS] 驻留行=SMT-A1
+  [PASS] 切换 ASSY-B2 触发 loaded（旧槽被淘汰）
+  [PASS] 驻留行=ASSY-B2 且槽位=1
+  [PASS] 同一适配器再次 apply 命中驻留、不读盘
+  [PASS] 两次不同秩增量形状正确
+  [PASS] 8 个并发批次全部无异常
+  [PASS] 采样期间管理器槽位恒为 1 — observed_slots={1}
+  [PASS] 加载临界区串行（spy 观测最大并发加载数=1） — max_active=1
+  [PASS] 8 个并发批次所有行均成功且每批底模前向=1 — base_counts={1}
+  8 并发批次墙钟 0.07s；各批适配器加载次数 [2, 0, 0, 0, 0, 0, 0, 0]；采样到驻留产线 ['ASSY-B2', 'SMT-A1']
+  说明：单槽 + 锁导致跨批换线时会重新加载（加载次数随交错上升），这正是“内存最多一套 LoRA”的预期代价。
+
+uvicorn 子进程已就绪 (pid=458, port=8765)
+
+==============================================================================
+5. HTTP 端到端（真实 uvicorn 子进程 127.0.0.1:8765）
+==============================================================================
+  [PASS] GET / 返回 200 页面 — status=200 len=21560
+  [PASS] GET /api/health ok — {'status': 'ok', 'version': '1.0.0', 'service_loaded': True, 'feature_dim': 16}
+  [PASS] GET /api/state 200 且含计数/驻留/注册表 — status=200 registry=3
+  [PASS] 注册表中坏权重文件确实存在（内容是坏形状，而非缺文件） — lora_pack_c3_bad.npz 1608B
+  [PASS] GET /api/example 返回混合示例文本
+  [PASS] POST /api/predict/text 200 — status=200
+  [PASS] HTTP 混合批：5 成功 / 3 失败，底模前向 1，加载 2 — ok=5 failed=3 base=1 loads=2
+  [PASS] HTTP 坏权重/未注册/维度错误分别落在第 4/7/8 行 — {4: 'ADAPTER_SHAPE', 7: 'ADAPTER_NOT_CONFIGURED', 8: 'PARSE_DIM_MISMATCH'}
+  [PASS] HTTP 随机混合批 200 且 12 行全成功 — status=200 failed=0
+  [PASS] HTTP 批量分数与磁盘单跑 gold 一致（logits max Δ<1e-9） — max Δ=3.55e-15
+  [PASS] POST /api/predict(JSON) 200 且逐行隔离 — status=200 codes=[None, 'ADAPTER_SHAPE', 'PARSE_DIM_MISMATCH']
+  [PASS] 4 个并发 HTTP 批次全部 200、全部行成功、每批 base_forward=1 — statuses=[200, 200, 200, 200] wall=0.02s
+  [PASS] 并发批次返回分数仍与各自单跑一致 — max Δ=3.55e-15
+  [PASS] 服务累计底模前向在并发后恰好 +4（两批同时提交也各只前向一次） — before=3 after=7 delta=4
+  [PASS] 服务累计批次数 +4 — delta=4
+  [PASS] 并发结束后单槽驻留状态可读取且槽位=1 — {'lora_resident_slots': 1, 'resident_line': 'ASSY-B2', 'resident_rank': 8, 'resident_file': 'lora_assy_b2_r8.npz', 'resident_array_bytes': 1280}
+  各并发批本批适配器加载次数：[2, 0, 1, 0]
+  并发窗口墙钟 0.02s；服务累计计数：{"batches_total": 7, "base_forwards_total": 7, "adapter_loads_total": 8, "adapter_load_failures_total": 3, "adapter_resident_hits_total": 5, "rows_total": 47, "rows_ok_total": 42, "rows_failed_total": 5}
+
+==============================================================================
+核对汇总
+==============================================================================
+PASS=73  FAIL=0
+批量/单跑最大 logits 偏差(随机批) = 3.553e-15；最大概率偏差 = 3.053e-16
+报告已写入 /workspace/reports/verify-output.txt

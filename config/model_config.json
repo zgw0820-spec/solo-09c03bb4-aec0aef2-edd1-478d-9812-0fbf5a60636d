@@ -1,0 +1,19 @@
+{
+  "feature_dim": 16,
+  "num_classes": 4,
+  "classes": [
+    "normal",
+    "scratch",
+    "dent",
+    "stain"
+  ],
+  "class_labels_zh": [
+    "正常",
+    "划痕",
+    "凹陷",
+    "污渍"
+  ],
+  "base_weight_file": "base_head.npz",
+  "description": "多产线共享的缺陷分类底模：固定 NumPy 线性分类头 z = X @ W0.T + b0。",
+  "seed": 20261203
+}

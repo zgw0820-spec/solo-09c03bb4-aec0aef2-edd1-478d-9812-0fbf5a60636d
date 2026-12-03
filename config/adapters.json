@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "note": "产线名 -> LoRA 适配器权重。file 为相对 WEIGHTS_DIR 的路径，也可写绝对路径。适配器秩以 npz 内 A/B 形状为准，rank_hint 仅用于页面展示。服务内存中同一时刻只驻留一套 LoRA（单槽替换 + 全局锁）。",
+  "lines": {
+    "SMT-A1": {
+      "file": "lora_smt_a1_r2.npz",
+      "label": "SMT 贴片一线",
+      "rank_hint": 2,
+      "role": "可用权重 · 秩 2"
+    },
+    "ASSY-B2": {
+      "file": "lora_assy_b2_r8.npz",
+      "label": "组装二线",
+      "rank_hint": 8,
+      "role": "可用权重 · 秩 8"
+    },
+    "PACK-C3": {
+      "file": "lora_pack_c3_bad.npz",
+      "label": "包装三线",
+      "rank_hint": 2,
+      "role": "坏权重示例 · 形状不匹配"
+    }
+  }
+}
